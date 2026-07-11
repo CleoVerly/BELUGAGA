@@ -10,12 +10,18 @@
 #include "TimelineModel.h"
 
 #include <MltProducer.h>
-#include <MltConsumer.h>
 #include <MltProfile.h>
 #include <MltFrame.h>
 
 #include <QDebug>
 #include <QFileInfo>
+#include <QTimer>
+#include <QAudioSink>
+#include <QAudioFormat>
+#include <QMediaDevices>
+#include <QIODevice>
+#include <QVideoFrame>
+#include <QVideoFrameFormat>
 
 namespace belugaga {
 
@@ -30,6 +36,7 @@ VideoPlayer::VideoPlayer(QObject* parent)
 
 VideoPlayer::~VideoPlayer() {
     stop();
+    teardownPlayback();
     qInfo() << "[VideoPlayer] Destroyed.";
 }
 
@@ -71,8 +78,8 @@ void VideoPlayer::setVolume(double vol) {
     vol = std::clamp(vol, 0.0, 1.0);
     if (qFuzzyCompare(m_volume, vol)) return;
     m_volume = vol;
-    if (m_consumer) {
-        m_consumer->set("volume", m_volume);
+    if (m_audioSink) {
+        m_audioSink->setVolume(m_volume);
     }
     emit volumeChanged();
 }
@@ -131,8 +138,8 @@ void VideoPlayer::open(const QUrl& url) {
             << "@" << m_fps << "fps"
             << "| Duration:" << m_timeline->lengthFrames() << "frames";
 
-    // Setup consumer for playback (connected to the timeline tractor).
-    setupConsumer();
+    // Prepare the playback timer + audio output for this timeline.
+    setupPlayback();
 
     // Park the playhead at the start and show the first frame immediately.
     m_timeline->producer().seek(0);
@@ -157,8 +164,8 @@ int VideoPlayer::appendClipToTrack(const QUrl& url, int track) {
     }
     if (!ensureTimeline()) return -1;
 
-    // The consumer is created lazily with the first clip on the timeline.
-    const bool firstClip = !m_consumer;
+    // Playback is set up lazily with the first clip on the timeline.
+    const bool firstClip = !m_playTimer;
     const int index = m_timeline->appendClip(path, track);
     if (index < 0) {
         emit errorOccurred(QString("Failed to append: %1").arg(path));
@@ -167,7 +174,7 @@ int VideoPlayer::appendClipToTrack(const QUrl& url, int track) {
 
     if (firstClip) {
         m_source = path;
-        setupConsumer();
+        setupPlayback();
         m_timeline->producer().seek(0);
         renderCurrentFrame();
         emit sourceChanged();
@@ -210,34 +217,39 @@ void VideoPlayer::removeClip(int track, int clipIndex) {
 // ─── Playback Controls ──────────────────────────────────────
 
 void VideoPlayer::play() {
-    if (!m_timeline || !m_consumer) return;
+    if (!m_timeline || !m_playTimer) return;
+    if (m_state == PlayingState) return;
 
-    // Resume from the current playhead — the consumer may already be running
-    // (paused/scrubbed) or fully stopped. Speed drives play/pause; we only
-    // start the consumer thread when it is actually stopped.
-    m_timeline->producer().set_speed(1.0);
-    if (m_consumer->is_stopped()) {
-        m_consumer->start();
+    // Restart from the beginning if we were parked at the very end.
+    if (m_timeline->producer().position() >= m_timeline->lengthFrames() - 1) {
+        m_timeline->producer().seek(0);
     }
+
+    m_timeline->producer().set_speed(1.0);
+    if (m_audioSink && m_audioSink->state() == QAudio::SuspendedState) {
+        m_audioSink->resume();
+    }
+    m_playTimer->start();
 
     setState(PlayingState);
     qInfo() << "[VideoPlayer] Playing.";
 }
 
 void VideoPlayer::pause() {
-    if (!m_timeline || m_state != PlayingState) return;
+    if (m_state != PlayingState) return;
 
-    auto& producer = m_timeline->producer();
-    producer.set_speed(0.0);
-    // Don't stop the consumer — keep showing the current frame
+    if (m_playTimer) m_playTimer->stop();
+    if (m_timeline)  m_timeline->producer().set_speed(0.0);
+    if (m_audioSink) m_audioSink->suspend();
+
     setState(PausedState);
-    qInfo() << "[VideoPlayer] Paused at frame" << producer.position();
+    qInfo() << "[VideoPlayer] Paused at frame"
+            << (m_timeline ? m_timeline->producer().position() : 0);
 }
 
 void VideoPlayer::stop() {
-    if (m_consumer) {
-        m_consumer->stop();
-    }
+    if (m_playTimer) m_playTimer->stop();
+    if (m_audioSink) m_audioSink->suspend();
     if (m_timeline) {
         auto& producer = m_timeline->producer();
         producer.set_speed(0.0);
@@ -287,96 +299,100 @@ QString VideoPlayer::formatTimecode(qint64 ms) const {
         .arg(frames,  2, 10, QChar('0'));
 }
 
-// ─── Consumer Setup ─────────────────────────────────────────
+// ─── Playback Setup (self-clocked timer + audio sink) ───────
 
-void VideoPlayer::setupConsumer() {
-    destroyConsumer();
+void VideoPlayer::setupPlayback() {
+    teardownPlayback();
 
-    auto& engine = MltEngine::instance();
+    // Frame pump: fires at the project frame rate on the main thread.
+    m_playTimer = std::make_unique<QTimer>();
+    m_playTimer->setTimerType(Qt::PreciseTimer);
+    const int interval = m_fps > 0 ? qRound(1000.0 / m_fps) : 33;
+    m_playTimer->setInterval(interval);
+    connect(m_playTimer.get(), &QTimer::timeout, this, &VideoPlayer::pumpFrame);
 
-    // Use SDL2 audio consumer — handles audio output
-    // Video frames are captured via the frame-show callback
-    m_consumer = std::make_unique<Mlt::Consumer>(engine.profile(), "sdl2_audio");
+    // Audio output via Qt Multimedia (best-effort). If no device is available
+    // the preview still plays video; audio is simply silent.
+    QAudioFormat fmt;
+    fmt.setSampleRate(48000);
+    fmt.setChannelCount(2);
+    fmt.setSampleFormat(QAudioFormat::Int16);
 
-    if (!m_consumer || !m_consumer->is_valid()) {
-        qWarning() << "[VideoPlayer] sdl2_audio consumer failed, trying 'sdl2'...";
-        m_consumer = std::make_unique<Mlt::Consumer>(engine.profile(), "sdl2");
+    const QAudioDevice dev = QMediaDevices::defaultAudioOutput();
+    if (!dev.isNull() && dev.isFormatSupported(fmt)) {
+        m_audioSink = std::make_unique<QAudioSink>(dev, fmt);
+        m_audioSink->setVolume(m_volume);
+        m_audioDevice = m_audioSink->start(); // push mode: write() to this device
+        m_audioSink->suspend();               // stay silent until play()
+    } else {
+        m_audioSink.reset();
+        m_audioDevice = nullptr;
+        qWarning() << "[VideoPlayer] No suitable audio output; playing video only.";
+    }
 
-        if (!m_consumer || !m_consumer->is_valid()) {
-            qCritical() << "[VideoPlayer] Failed to create any consumer!";
-            m_consumer.reset();
-            emit errorOccurred("Failed to initialize audio/video consumer.");
-            return;
+    qInfo() << "[VideoPlayer] Playback ready (" << interval << "ms/frame, audio"
+            << (m_audioDevice ? "on" : "off") << ").";
+}
+
+void VideoPlayer::teardownPlayback() {
+    if (m_playTimer) {
+        m_playTimer->stop();
+        m_playTimer.reset();
+    }
+    if (m_audioSink) {
+        m_audioSink->stop();
+        m_audioSink.reset();
+    }
+    m_audioDevice = nullptr;
+}
+
+void VideoPlayer::pumpFrame() {
+    if (!m_timeline) return;
+
+    // Pulling a frame from the tractor runs the whole graph (compositing,
+    // mixing) and, at non-zero speed, advances the playhead by one frame.
+    Mlt::Frame* frame = m_timeline->producer().get_frame();
+    if (!frame) return;
+
+    QImage image = FrameBridge::toQImage(frame->get_frame(), m_width, m_height);
+    if (!image.isNull()) {
+        pushImage(image);
+    }
+
+    // Feed audio only while actually playing (scrub/pause render video only).
+    if (m_state == PlayingState && m_audioDevice) {
+        mlt_audio_format afmt = mlt_audio_s16;
+        int frequency = 48000;
+        int channels  = 2;
+        int samples   = 0;
+        void* buffer = frame->get_audio(afmt, frequency, channels, samples);
+        if (buffer && samples > 0) {
+            // s16 → 2 bytes per sample per channel.
+            m_audioDevice->write(static_cast<const char*>(buffer),
+                                 static_cast<qint64>(samples) * channels * 2);
         }
     }
 
-    // Configure consumer for low latency on Ryzen 3 5300U
-    m_consumer->set("real_time", 1);       // Real-time processing (1 = normal)
-    m_consumer->set("buffer", 1);          // Minimal frame buffer
-    m_consumer->set("prefill", 1);         // Minimal prefill
-    m_consumer->set("volume", m_volume);
-    m_consumer->set("frequency", 48000);   // Audio sample rate
-    // Keep the consumer thread alive when the producer speed is 0. SDL
-    // consumers default this to 1, which would auto-stop the consumer the
-    // moment we pause or show a still frame — breaking resume-from-pause and
-    // scrubbing. We manage stopping explicitly in stop().
-    m_consumer->set("terminate_on_pause", 0);
+    delete frame;
 
-    // Connect the timeline (tractor) to the consumer
-    m_consumer->connect(m_timeline->producer());
+    emit positionChanged();
 
-    // Register frame callback (runs on MLT's consumer thread)
-    m_consumer->listen("consumer-frame-show", this,
-        reinterpret_cast<mlt_listener>(onFrameShow));
-
-    qInfo() << "[VideoPlayer] Consumer ready.";
-}
-
-void VideoPlayer::destroyConsumer() {
-    if (m_consumer) {
-        m_consumer->stop();
-        m_consumer.reset();
+    // Stop cleanly at the end of the timeline.
+    if (m_state == PlayingState
+        && m_timeline->producer().position() >= m_timeline->lengthFrames() - 1) {
+        pause();
     }
 }
 
-void VideoPlayer::renderCurrentFrame() {
-    if (!m_timeline || !m_consumer) return;
-
-    // Hold the producer still and make sure the consumer thread is alive so it
-    // can service the refresh (starting it here leaves us paused, not playing).
-    m_timeline->producer().set_speed(0.0);
-    if (m_consumer->is_stopped()) {
-        m_consumer->start();
-    }
-    // MLT clears this flag after rendering one frame; the frame-show callback
-    // then delivers it to the QVideoSink like any other frame.
-    m_consumer->set("refresh", 1);
-}
-
-// ─── Frame Callback (MLT Thread → Qt Main Thread) ──────────
-
-void VideoPlayer::onFrameShow(mlt_consumer_s*, VideoPlayer* self, mlt_frame_s* frame) {
-    if (!self || !frame) return;
-
-    // Convert MLT frame to QImage on the MLT thread (fast copy)
-    QImage image = FrameBridge::toQImage(frame, self->m_width, self->m_height);
-    if (image.isNull()) return;
-
-    // Transfer to the Qt main thread via queued connection
-    QMetaObject::invokeMethod(self, "onNewFrame", Qt::QueuedConnection,
-                              Q_ARG(QImage, image));
-}
-
-void VideoPlayer::onNewFrame(const QImage& image) {
+void VideoPlayer::pushImage(const QImage& image) {
     if (!m_videoSink) return;
 
-    // Convert QImage to QVideoFrame and push to the sink
     QVideoFrameFormat format(image.size(), QVideoFrameFormat::Format_RGBA8888);
     QVideoFrame videoFrame(format);
-
     if (!videoFrame.map(QVideoFrame::WriteOnly)) return;
 
-    const int lineBytes = std::min(static_cast<int>(image.bytesPerLine()), videoFrame.bytesPerLine(0));
+    const int lineBytes = std::min(static_cast<int>(image.bytesPerLine()),
+                                   videoFrame.bytesPerLine(0));
     for (int y = 0; y < image.height(); ++y) {
         std::memcpy(
             videoFrame.bits(0) + y * videoFrame.bytesPerLine(0),
@@ -385,11 +401,16 @@ void VideoPlayer::onNewFrame(const QImage& image) {
         );
     }
     videoFrame.unmap();
-
     m_videoSink->setVideoFrame(videoFrame);
+}
 
-    // Update position (throttled — this fires every frame)
-    emit positionChanged();
+void VideoPlayer::renderCurrentFrame() {
+    if (!m_timeline || !m_playTimer) return;
+
+    // Speed 0 → get_frame does not advance the playhead, so this renders the
+    // frame at the current position (video only) for seek/scrub/pause.
+    m_timeline->producer().set_speed(0.0);
+    pumpFrame();
 }
 
 } // namespace belugaga

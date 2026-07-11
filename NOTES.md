@@ -76,7 +76,15 @@ Urutan menuju editor sesungguhnya:
       `terminate_on_pause=1` → mati saat `open()` menampilkan frame pada `speed=0`,
       membuat `play()` kena race dan video tak jalan. Kini di-set `terminate_on_pause=0`
       di `setupConsumer()` (consumer tetap hidup saat paused; `stop()` menghentikan
-      eksplisit). Catatan: timing playback digerakkan clock `sdl2_audio`.
+      eksplisit).
+- [x] **Playback self-clocked (11 Jul 2026, revisi besar).** Consumer `sdl2_audio`
+      dibuang total — timing-nya bergantung perangkat audio SDL, dan saat itu gagal
+      (video+audio dua-duanya diam). Diganti: `QTimer` pada laju fps menarik frame
+      dari tractor (`Mlt::Producer::get_frame` → `FrameBridge::toQImage` →
+      `QVideoSink`), audio via `QAudioSink` Qt (push mode, best-effort — video tetap
+      jalan walau audio device tak ada). Terverifikasi real-time (~1000ms/detik).
+      Play/pause = start/stop timer + suspend/resume audio; scrub = `renderCurrentFrame()`
+      (speed 0, satu frame tanpa maju).
 - [x] Bersihkan `FrameBridge::toQVideoFrame()` — *Selesai (11 Jul 2026).* Dihapus
       (VideoPlayer sudah konversi sendiri di `onNewFrame`); header tak lagi include
       `<QVideoFrame>`.

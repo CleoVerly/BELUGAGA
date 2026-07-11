@@ -11,22 +11,26 @@
 #include <QImage>
 #include <memory>
 
-// Forward declarations — keep MLT out of the header
+// Forward declarations — keep MLT and Qt Multimedia backend out of the header
 namespace Mlt {
     class Producer;
-    class Consumer;
     class Profile;
 }
-struct mlt_consumer_s;
-struct mlt_frame_s;
+class QTimer;
+class QAudioSink;
+class QIODevice;
 
 namespace belugaga {
 
 class Timeline;
 class TimelineModel;
 
-/// Video playback controller bridging MLT engine with QML UI.
-/// Manages producer/consumer lifecycle and pushes frames to QVideoSink.
+/// Video playback controller bridging the MLT engine with the QML UI.
+///
+/// Playback is self-clocked: a QTimer pulls composited frames from the timeline
+/// tractor at the project fps, pushing video to a QVideoSink and audio to a
+/// QAudioSink. This avoids depending on an SDL audio device for timing, so
+/// preview works even when no/failed audio output is present.
 class VideoPlayer : public QObject {
     Q_OBJECT
 
@@ -104,22 +108,22 @@ signals:
     void fileOpened(const QString& filename);
     void errorOccurred(const QString& message);
 
-private slots:
-    /// Called on the main thread when a new frame is ready
-    void onNewFrame(const QImage& image);
-
 private:
-    void setupConsumer();
-    void destroyConsumer();
+    void setupPlayback();
+    void teardownPlayback();
     void setState(PlaybackState newState);
 
-    /// Render exactly one frame at the producer's current position while
-    /// paused/stopped. Starts the consumer (held at speed 0) if needed, then
-    /// pokes its "refresh" flag so the monitor reflects a seek/scrub.
-    void renderCurrentFrame();
+    /// Pull one frame from the tractor and present it (video always; audio only
+    /// while playing). Driven by the play timer; also used for single-frame
+    /// scrubbing via renderCurrentFrame().
+    void pumpFrame();
 
-    /// Static callback invoked by MLT on its consumer thread
-    static void onFrameShow(mlt_consumer_s*, VideoPlayer* self, mlt_frame_s* frame);
+    /// Present a decoded image on the QVideoSink.
+    void pushImage(const QImage& image);
+
+    /// Render exactly one frame at the current playhead without advancing it
+    /// (producer held at speed 0), so a seek/scrub updates the monitor.
+    void renderCurrentFrame();
 
     /// Ensure a Timeline exists (created lazily on first open/append).
     /// @return true if a valid timeline is available.
@@ -129,7 +133,9 @@ private:
     QVideoSink* m_videoSink{nullptr};
     std::unique_ptr<Timeline>      m_timeline;
     std::unique_ptr<TimelineModel> m_timelineModel;
-    std::unique_ptr<Mlt::Consumer> m_consumer;
+    std::unique_ptr<QTimer>        m_playTimer;   ///< drives playback at fps
+    std::unique_ptr<QAudioSink>    m_audioSink;   ///< audio output (best-effort)
+    QIODevice*                     m_audioDevice{nullptr}; ///< push device from m_audioSink
     PlaybackState m_state{StoppedState};
     QString m_source;
     double m_volume{1.0};
