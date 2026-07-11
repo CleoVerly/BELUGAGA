@@ -1,0 +1,9 @@
+<RCC>
+    <qresource prefix="/Belugaga/UI">
+        <file alias="qml/Main.qml">../src/ui/qml/Main.qml</file>
+        <file alias="qml/VideoMonitor.qml">../src/ui/qml/VideoMonitor.qml</file>
+        <file alias="qml/ControlBar.qml">../src/ui/qml/ControlBar.qml</file>
+        <file alias="qml/StatusBar.qml">../src/ui/qml/StatusBar.qml</file>
+        <file alias="qml/BelugagaTheme.qml">../src/ui/qml/BelugagaTheme.qml</file>
+    </qresource>
+</RCC>

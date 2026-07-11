@@ -1,0 +1,30 @@
+{
+    "cmake.generator": "Ninja",
+    "cmake.configureArgs": [
+        "--preset=msys2-debug"
+    ],
+    "cmake.buildDirectory": "${workspaceFolder}/build/debug",
+    "cmake.configureSettings": {
+        "CMAKE_C_COMPILER": "C:/msys64/ucrt64/bin/gcc.exe",
+        "CMAKE_CXX_COMPILER": "C:/msys64/ucrt64/bin/g++.exe",
+        "CMAKE_PREFIX_PATH": "C:/msys64/ucrt64",
+        "CMAKE_MAKE_PROGRAM": "C:/msys64/ucrt64/bin/ninja.exe"
+    },
+    "cmake.environment": {
+        "PATH": "C:\\msys64\\ucrt64\\bin;${env:PATH}",
+        "PKG_CONFIG_PATH": "C:/msys64/ucrt64/lib/pkgconfig"
+    },
+    "terminal.integrated.env.windows": {
+        "PATH": "C:\\msys64\\ucrt64\\bin;${env:PATH}",
+        "PKG_CONFIG_PATH": "C:/msys64/ucrt64/lib/pkgconfig"
+    },
+    "C_Cpp.default.compilerPath": "C:/msys64/ucrt64/bin/g++.exe",
+    "C_Cpp.default.includePath": [
+        "C:/msys64/ucrt64/include",
+        "C:/msys64/ucrt64/include/mlt-7",
+        "${workspaceFolder}/src"
+    ],
+    "files.associations": {
+        "*.qml": "qml"
+    }
+}
