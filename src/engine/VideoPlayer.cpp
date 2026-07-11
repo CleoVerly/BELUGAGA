@@ -316,6 +316,11 @@ void VideoPlayer::setupConsumer() {
     m_consumer->set("prefill", 1);         // Minimal prefill
     m_consumer->set("volume", m_volume);
     m_consumer->set("frequency", 48000);   // Audio sample rate
+    // Keep the consumer thread alive when the producer speed is 0. SDL
+    // consumers default this to 1, which would auto-stop the consumer the
+    // moment we pause or show a still frame — breaking resume-from-pause and
+    // scrubbing. We manage stopping explicitly in stop().
+    m_consumer->set("terminate_on_pause", 0);
 
     // Connect the timeline (tractor) to the consumer
     m_consumer->connect(m_timeline->producer());

@@ -72,7 +72,11 @@ Urutan menuju editor sesungguhnya:
       perlu) → monitor mengikuti scrub. Transport dirapikan: `speed` yang menentukan
       play/pause, consumer tetap hidup saat paused, `play()` resume dari playhead
       (tidak lagi paksa `seek(0)`). `open()`/`appendClip()` klip pertama langsung
-      menampilkan frame 0.
+      menampilkan frame 0. **Fix lanjutan (11 Jul):** consumer SDL default
+      `terminate_on_pause=1` → mati saat `open()` menampilkan frame pada `speed=0`,
+      membuat `play()` kena race dan video tak jalan. Kini di-set `terminate_on_pause=0`
+      di `setupConsumer()` (consumer tetap hidup saat paused; `stop()` menghentikan
+      eksplisit). Catatan: timing playback digerakkan clock `sdl2_audio`.
 - [x] Bersihkan `FrameBridge::toQVideoFrame()` — *Selesai (11 Jul 2026).* Dihapus
       (VideoPlayer sudah konversi sendiri di `onNewFrame`); header tak lagi include
       `<QVideoFrame>`.
