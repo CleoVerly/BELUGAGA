@@ -1,6 +1,6 @@
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-# uninstall-msys2.ps1 — HAPUS TOTAL toolchain (MSYS2 / C:\msys64)
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# =======================================================
+# uninstall-msys2.ps1 - HAPUS TOTAL toolchain (MSYS2 / C:\msys64)
+# =======================================================
 # PERINGATAN: ini menghapus SELURUH MSYS2 (CMake, Ninja, GCC, Qt6, MLT,
 # FFmpeg, SDL2, dst). TIDAK bisa dibalik tanpa install ulang total.
 # Setelah ini proyek Belugaga TIDAK bisa di-build lagi.
@@ -16,7 +16,7 @@ Write-Host " HAPUS TOTAL MSYS2 ($target)" -ForegroundColor Red
 Write-Host "=========================================" -ForegroundColor Red
 
 if (-not (Test-Path $target)) {
-    Write-Host "[-] $target tidak ada — tidak ada yang dihapus." -ForegroundColor Gray
+    Write-Host "[-] $target tidak ada. Tidak ada yang dihapus." -ForegroundColor Gray
     return
 }
 
@@ -48,7 +48,7 @@ if (Test-Path $target) {
 }
 
 if (Test-Path $target) {
-    Write-Host "[!] Masih ada sisa — mungkin ada file terkunci. Tutup semua terminal/aplikasi lalu ulangi." -ForegroundColor Red
+    Write-Host "[!] Masih ada sisa. Mungkin ada file terkunci; tutup semua terminal/aplikasi lalu ulangi." -ForegroundColor Red
 } else {
     Write-Host "[+] $target terhapus total (~3.12 GB dibebaskan)." -ForegroundColor Green
     Write-Host "    Catatan: entri PATH/env MSYS2 mungkin masih tersisa di sistem; hapus manual bila perlu." -ForegroundColor Gray

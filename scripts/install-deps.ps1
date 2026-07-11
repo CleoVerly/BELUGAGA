@@ -1,6 +1,6 @@
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-# install-deps.ps1 — Restore toolchain Belugaga (MSYS2 UCRT64)
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# =======================================================
+# install-deps.ps1 - Restore toolchain Belugaga (MSYS2 UCRT64)
+# =======================================================
 # Pasang ulang MSYS2 + semua paket yang dibutuhkan Belugaga
 # (CMake, Ninja, GCC, Qt6, MLT, FFmpeg, SDL2, pkgconf).
 #
